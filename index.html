@@ -154,16 +154,44 @@ function ledger(list,full,person=""){return '<section class="panel ledger"><div 
 "use strict";
 function openDialog(title,html){$("dialogtitle").textContent=title;$("dialogbody").innerHTML=html;if(!$("dialog").open)$("dialog").showModal()}
 function setLocal(){localStorage.setItem(modeKey,"local");mode="local";render()}
-function formError(msg){const el=$("formerror");if(el)el.textContent=msg;else notify(msg)}
-function errorbox(){return '<p id="formerror" class="formerror" role="alert"></p>'}
+function formError(msg){
+ const el=$("dialog").open ? $("dialogerror") : $("formerror");
+ if(el)el.textContent=msg;else notify(msg)
+}
+function errorbox(){return '<p id="dialogerror" class="formerror" role="alert"></p>'}
 function localChange(fn){const run=()=>{const data=readLocal();const next=fn(data);localStorage.setItem(localKey,JSON.stringify(next))};return navigator.locks?navigator.locks.request(localKey,run):Promise.resolve().then(run)}
+async function readReceipt(file){
+ if(!file.size || file.size>384*1024 || !["image/jpeg","image/png","image/webp"].includes(file.type)){
+   throw Error("Choose a non-empty JPEG, PNG, or WebP image up to 384 KB.");
+ }
+ const data=await new Promise((resolve,reject)=>{
+   const reader=new FileReader();
+   reader.onload=()=>resolve(reader.result);
+   reader.onerror=()=>reject(Error("Could not read the receipt image."));
+   reader.readAsDataURL(file);
+ });
+ const image=new Image();
+ image.src=data;
+ try{
+   await image.decode();
+ }catch{
+   throw Error("This receipt could not be opened. Choose a valid image.");
+ }
+ return data;
+}
 function entryForm(existing){
  const e=existing||{kind:"expense",category:"Food",member:people.includes(page)?page:memberFilter||"Sai",entry_date:dateISO(new Date()),purpose:"",note:""};
  openDialog(existing?"Edit transaction":"Add transaction",'<form id="entryform" class="form">'+
  '<div class="formgrid"><label>Direction<select name="kind">'+options(["expense","income"],e.kind,x=>x==="expense"?"Outgoing":"Incoming")+'</select></label><label>Amount in ₹<input name="amount" type="number" inputmode="decimal" min=".01" max="999999999.99" step=".01" required placeholder="0.00" value="'+(existing?(e.amount_paise/100).toFixed(2):"")+'"></label></div>'+
  '<label>Purpose<input required name="purpose" maxlength="120" placeholder="What was it for?" value="'+esc(e.purpose)+'"></label><label>Member<select name="member">'+options(people,e.member)+'</select></label><fieldset><legend>Category</legend><div class="category-choices" id="entryCategories"></div></fieldset>'+
- '<label>Date<input type="date" name="entry_date" required min="1000-01-01" max="9999-12-31" value="'+e.entry_date+'"></label><label>Notes (optional)<textarea name="note" rows="2" maxlength="1000" placeholder="Receipt details or extra context">'+esc(e.note||"")+'</textarea></label><label>Receipt image (optional)<input name="receipt" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="receipt-help"><small id="receipt-help">JPEG, PNG, or WebP, up to 384 KB.</small></label>'+(e.receipt_image?'<label><span><input type="checkbox" name="remove_receipt"> Remove existing receipt</span></label>':"")+errorbox()+'<div class="actions">'+(existing?button("Delete","remove","","danger"):"")+'<button type="button" class="normal" data-act="cancel">Cancel</button><button class="primary" type="submit">Save transaction</button></div></form>');
+ '<label>Date<input type="date" name="entry_date" required min="1000-01-01" max="9999-12-31" value="'+e.entry_date+'"></label><label>Notes (optional)<textarea name="note" rows="2" maxlength="1000" placeholder="Receipt details or extra context">'+esc(e.note||"")+'</textarea></label>'+
+ '<label>Receipt image '+(existing?'(optional)':'(required)')+
+ '<input name="receipt" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="receipt-help"'+(existing?'':' required')+'>' +
+ '<small id="receipt-help">JPEG, PNG, or WebP, up to 384 KB.</small></label>'+(e.receipt_image?'<label><span><input type="checkbox" name="remove_receipt"> Remove existing receipt</span></label>':"")+errorbox()+'<div class="actions">'+(existing?button("Delete","remove","","danger"):"")+'<button type="button" class="normal" data-act="cancel">Cancel</button><button class="primary" type="submit">Save transaction</button></div></form>');
  const f=$("entryform"), choices=$("entryCategories");
+ const receipt=f.elements.receipt;
+ receipt.oninvalid=()=>formError("Attach a receipt image to save this transaction.");
+ receipt.onchange=()=>formError("");
  let expenseCategory=e.kind==="expense"?e.category:"Food";
  const updateCats=()=>{
    const selected=choices.querySelector("input:checked")?.value;
@@ -178,16 +206,10 @@ function entryForm(existing){
  if(!fields.purpose.trim()||!Number.isSafeInteger(amount_paise)||amount_paise<1||amount_paise>99999999999){formError("Enter a purpose and a positive amount with up to two decimal places.");return}
  const row={id:existing?.id||crypto.randomUUID(),member:fields.member,kind:fields.kind,category:fields.category,amount_paise,purpose:fields.purpose.trim(),note:fields.note.trim(),entry_date:fields.entry_date};
  await busy(f,async()=>{
-   const file=fields.receipt;
-   if(file?.size){
-     if(!["image/jpeg","image/png","image/webp"].includes(file.type)||file.size>384*1024)throw Error("Choose a JPEG, PNG, or WebP image up to 384 KB.");
-     row.receipt_image=await new Promise((resolve,reject)=>{
-       const reader=new FileReader();
-       reader.onload=()=>resolve(reader.result);
-       reader.onerror=()=>reject(Error("Could not read the receipt image."));
-       reader.readAsDataURL(file);
-     });
-   }else if(fields.remove_receipt)row.receipt_image=null;
+   const file=receipt.files[0];
+   if(!existing && !file)throw Error("Attach a receipt image to save this transaction.");
+   if(file)row.receipt_image=await readReceipt(file);
+   else if(fields.remove_receipt)row.receipt_image=null;
    else if(mode!=="cloud"&&existing?.receipt_image)row.receipt_image=existing.receipt_image;
    if(mode==="cloud"){const result=await cloud.change(existing?"PATCH":"POST",row,existing);cloudRows=cloudRows.filter(r=>r.id!==result.id).concat(result)}
  else{await localChange(data=>{const latest=data.find(r=>r.id===row.id);if(existing&&JSON.stringify(latest)!==JSON.stringify(existing))throw Error("This transaction changed in another tab. Reopen it to edit the latest version.");return data.filter(r=>r.id!==row.id).concat({...row,created_at:existing?.created_at||new Date().toISOString()})});setLocal()}
