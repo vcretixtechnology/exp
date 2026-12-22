@@ -136,9 +136,17 @@ const clientsKey="trio-ledger.clients.v1";
 let cloudClients=[], clientIndex=new Map(), clientFilter="", clientQuery="", clientsReady=false;
 function clients(){return mode==="cloud"?cloudClients:JSON.parse(localStorage.getItem(clientsKey)||"[]")}
 function clientLabel(c){return c.name+" · "+c.invoice_id}
-function clientOptions(selected,placeholder){
+const noClientFilter="unassigned";
+function hasNoClient(row){return !row.client_id}
+function matchesClient(row){
+ if(clientFilter===noClientFilter)return hasNoClient(row);
+ return !clientFilter||row.client_id===clientFilter
+}
+function clientOptions(selected,placeholder,includeUnassigned=false){
  const entries=[...clientIndex.values()].sort((a,b)=>clientLabel(a).localeCompare(clientLabel(b),"en-IN",{numeric:true}));
- return options(["",...entries.map(c=>c.id)],selected,id=>id?clientLabel(clientIndex.get(id)):placeholder)
+ const ids=entries.map(c=>c.id);
+ if(includeUnassigned)ids.unshift(noClientFilter);
+ return options(["",...ids],selected,id=>id===noClientFilter?"No client":id?clientLabel(clientIndex.get(id)):placeholder)
 }
 function categoryName(r){return r.custom_category||r.category}
 function categoryStyle(c){
@@ -167,13 +175,13 @@ function render(){
  $("members").innerHTML=people.map(x=>'<button data-act="go-'+x+'" class="'+(page===x?"active":"")+'">'+avatar(x)+x+'</button>').join("");
  $("connection").innerHTML=icon("cloud")+(mode==="cloud"?"Cloud connection":"Connect Supabase");$("crumb").textContent=page;
  $("kicker").textContent=member?"MEMBER WORKSPACE":"TEAM WORKSPACE";$("title").textContent=page==="Overview"?"Financial overview":member?page+"’s ledger":page;
- $("subtitle").textContent=page==="Overview"?"Individual income, spending, and balances.":member?"Income and expenses recorded for "+page+".":page==="Clients"?"Track invoice payments and related expenses across all dates.":page==="Categories"?"Explore expenses by category and see what they paid for.":"Find, review, and export your ledger entries.";
+ $("subtitle").textContent=page==="Overview"?"Only transactions without a client are included here.":member?"Income and expenses recorded for "+page+".":page==="Clients"?"Track invoice payments and related expenses across all dates.":page==="Categories"?"Explore expenses by category and see what they paid for.":"Find, review, and export your ledger entries.";
  const periods=getPeriods(all);if(period!=="all"&&!periods.includes(period))period=currentMonth;
  $("period").innerHTML=options([...periods,"all"],period,x=>x==="all"?"All time":monthLabel(x));
  $("modebar").innerHTML=mode==="cloud"?'<div class="sample"><b>Supabase workspace</b>'+button("Refresh","refresh","","textbtn")+'</div>':'<div class="sample"><b>Saved on this device</b></div>';
  if(mode==="cloud"&&cloudState!=="ready"){$("content").innerHTML='<div class="panel empty">'+(cloudState==="loading"?"Loading cloud ledger…":'Could not load cloud entries. '+button("Retry","refresh","","textbtn"))+'</div>';return}
  const scoped=scope(), selected=scoped.filter(inPeriod);
- if(page==="Overview")$("content").innerHTML=people.map(person=>{const records=all.filter(r=>r.member===person), current=records.filter(inPeriod);return '<section class="member-overview"><h2>'+avatar(person)+esc(person)+'</h2>'+metrics(current,true)+'<div class="panels">'+cashflow(records)+breakdown(current)+'</div>'+ledger(current,false,person)+'</section>'}).join("");
+ if(page==="Overview")$("content").innerHTML=people.map(person=>{const records=all.filter(r=>r.member===person&&hasNoClient(r)), current=records.filter(inPeriod);return '<section class="member-overview"><h2>'+avatar(person)+esc(person)+'</h2>'+metrics(current,true)+'<div class="panels">'+cashflow(records)+breakdown(current)+'</div>'+ledger(current,false,person)+'</section>'}).join("");
  else if(page==="Transactions")$("content").innerHTML=ledger(selected,true);
   else if(page==="Clients")$("content").innerHTML=clientsPage(all);
  else if(page==="Categories")$("content").innerHTML=metrics(selected)+'<div class="categorygrid">'+categoryList(selected,"expense").map(c=>{const list=selected.filter(r=>r.kind==="expense"&&categoryName(r)===c);return '<button class="panel" data-act="category-'+esc(c)+'">'+catIcon(c)+'<h3>'+esc(c)+'</h3><strong>'+money(tally(list).expense)+'</strong><small>'+list.length+' expense entries</small></button>'}).join("")+'</div>';
@@ -202,11 +210,11 @@ function breakdown(list){const total=tally(list).expense,parts=categoryList(list
  return '<section class="panel"><h2>Spending breakdown</h2><p class="paneldesc">Share of outgoing by category</p><div class="breakdown"><div class="donut" style="background:'+(total?"conic-gradient("+stops+")":"#e7ece5")+'"><div><small>Outgoing</small><b>'+compact(total)+'</b></div></div><div class="catlegend">'+parts.map(([c,n])=>'<div><span><i class="dot" style="background:'+categoryStyle(c)[0]+'"></i>'+esc(c)+'</span><b>'+Math.round(total?n/total*100:0)+'%</b></div>').join("")+'</div></div><div class="categoryfoot">'+(total?'Largest expense category · <b>'+esc(parts[0][0])+'</b>':'No expenses for this period')+'</div></section>'
 }
 function catIcon(c){const [fg,bg,ic]=categoryStyle(c);return '<span class="caticon" style="color:'+fg+';background:'+bg+'">'+icon(ic)+'</span>'}
-function filtered(list){const q=query.trim().toLowerCase();return sorted(list.filter(r=>(!clientFilter||r.client_id===clientFilter)&&(!cat||categoryName(r)===cat)&&(!direction||r.kind===direction)&&(!memberFilter||r.member===memberFilter)&&(!q||[r.purpose,r.note,r.member,categoryName(r),clientIndex.get(r.client_id)?.name,clientIndex.get(r.client_id)?.invoice_id].some(x=>x?.toLowerCase().includes(q)))))}
+function filtered(list){const q=query.trim().toLowerCase();return sorted(list.filter(r=>matchesClient(r)&&(!cat||categoryName(r)===cat)&&(!direction||r.kind===direction)&&(!memberFilter||r.member===memberFilter)&&(!q||[r.purpose,r.note,r.member,categoryName(r),clientIndex.get(r.client_id)?.name,clientIndex.get(r.client_id)?.invoice_id].some(x=>x?.toLowerCase().includes(q)))))}
 function table(list,full){const display=list.slice(0,full?visibleCount:5);
  return !list.length?'<div class="empty">No matching transactions.</div>':'<div class="scroll"><table><thead><tr><th>Purpose</th><th>Member</th><th>Category</th><th>Date</th><th class="right">Amount</th>'+'<th aria-label="Actions"></th>'+'</tr></thead><tbody>'+display.map(r=>{const label=categoryName(r),[,bg]=categoryStyle(label),client=clientIndex.get(r.client_id);return '<tr><td><div class="purpose">'+catIcon(label)+'<div><b>'+esc(r.purpose)+'</b><small>'+esc(r.note|| (r.kind==="income"?"Incoming":"Outgoing"))+'</small>'+(client?'<small class="clientref">'+esc(clientLabel(client))+'</small>':'')+'</div></div></td><td><span class="mem">'+avatar(r.member)+r.member+'</span></td><td><span class="pill" style="background:'+bg+';color:#344639">'+esc(label)+'</span></td><td>'+new Date(r.entry_date+"T12:00:00").toLocaleDateString("en-IN",{day:"2-digit",month:"short",year:"2-digit"})+'</td><td class="right amt '+(r.kind==="income"?"in":"out")+'">'+(r.kind==="income"?"+":"−")+money(r.amount_paise)+'</td>'+'<td>'+(r.receipt_image?button("View receipt","receipt-"+esc(r.id),"","textbtn")+' ':"")+'<button class="iconbtn" data-act="edit-'+esc(r.id)+'" aria-label="Edit '+esc(r.purpose)+'">'+icon("edit")+'</button> <button class="textbtn danger" data-act="delete-'+esc(r.id)+'" aria-label="Delete '+esc(r.purpose)+'">Delete</button></td>'+'</tr>'}).join("")+'</tbody></table></div><div class="footrow">Showing '+display.length+' of '+list.length+' entries'+(full&&display.length<list.length?button("Show more","more","","textbtn"):"")+'</div>'
 }
-function ledger(list,full,person=""){return '<section class="panel ledger"><div class="panelhead"><div><h2>'+(full?"Transaction ledger":"Recent transactions")+'</h2><p class="paneldesc">'+(full?"Filter by client, member, direction, or category.":"Latest activity in the selected period.")+'</p></div>'+(full?button("Export CSV","export","download"):button("View all",person?"all-"+person:"all","","textbtn"))+'</div>'+(full?'<div class="filters"><label class="search"><input id="search" aria-label="Search entries or invoices" placeholder="Search entries or invoices" value="'+esc(query)+'"></label>'+[["memberfilter",people,memberFilter,"All members"],["dirfilter",["income","expense"],direction,"Both directions"],["catfilter",categoryList(rows()),cat,"All categories"]].map(([id,vals,cur,first])=>'<select aria-label="'+first+'" id="'+id+'">'+options(["",...vals],cur,x=>id!=="dirfilter"?x||first:x==="income"?"Incoming":x==="expense"?"Outgoing":x||first)+'</select>').join("")+'<select aria-label="Filter by client" id="clientfilter">'+clientOptions(clientFilter,"All clients")+'</select></div>':"")+(full?'<div id="tablewrap">':'<div>')+table(full?filtered(list):sorted(list),full)+'</div></section>'}
+function ledger(list,full,person=""){return '<section class="panel ledger"><div class="panelhead"><div><h2>'+(full?"Transaction ledger":"Recent transactions")+'</h2><p class="paneldesc">'+(full?"Filter by client, member, direction, or category.":"Latest activity in the selected period.")+'</p></div>'+(full?button("Export CSV","export","download"):button("View all",person?"all-"+person:"all","","textbtn"))+'</div>'+(full?'<div class="filters"><label class="search"><input id="search" aria-label="Search entries or invoices" placeholder="Search entries or invoices" value="'+esc(query)+'"></label>'+[["memberfilter",people,memberFilter,"All members"],["dirfilter",["income","expense"],direction,"Both directions"],["catfilter",categoryList(rows()),cat,"All categories"]].map(([id,vals,cur,first])=>'<select aria-label="'+first+'" id="'+id+'">'+options(["",...vals],cur,x=>id!=="dirfilter"?x||first:x==="income"?"Incoming":x==="expense"?"Outgoing":x||first)+'</select>').join("")+'<select aria-label="Filter by client" id="clientfilter">'+clientOptions(clientFilter,"All clients",true)+'</select></div>':"")+(full?'<div id="tablewrap">':'<div>')+table(full?filtered(list):sorted(list),full)+'</div></section>'}
 
 function clientCards(all){
  const q=clientQuery.trim().toLowerCase();
@@ -306,7 +314,7 @@ async function readReceipt(file){
  }
  return data;
 }
-function entryForm(existing,selectedClient=clientFilter){
+function entryForm(existing,selectedClient=clientFilter===noClientFilter?"":clientFilter){
  const linkedFields=mode!=="cloud"||clientsReady;
  const e=existing||{kind:"expense",category:"Food",member:people.includes(page)?page:memberFilter||"Sai",entry_date:dateISO(new Date()),purpose:"",note:""};
  openDialog(existing?"Edit transaction":"Add transaction",'<form id="entryform" class="form">'+
@@ -376,7 +384,9 @@ function entryForm(existing,selectedClient=clientFilter){
    else if(mode!=="cloud"&&existing?.receipt_image)row.receipt_image=existing.receipt_image;
    if(mode==="cloud"){const result=await cloud.change(existing?"PATCH":"POST",row,existing);refreshNumber++;cloudRows=cloudRows.filter(r=>r.id!==result.id).concat(result)}
  else{await localChange(data=>{const latest=data.find(r=>r.id===row.id);if(existing&&JSON.stringify(latest)!==JSON.stringify(existing))throw Error("This transaction changed in another tab. Reopen it to edit the latest version.");return data.filter(r=>r.id!==row.id).concat({...row,created_at:existing?.created_at||new Date().toISOString()})});setLocal()}
- if(period!=="all"&&!row.entry_date.startsWith(period))period=row.entry_date.slice(0,7);$("dialog").close();render();notify("Transaction saved")})}
+ const linkedFromOverview=page==="Overview"&&!hasNoClient(row);
+ if(!linkedFromOverview&&period!=="all"&&!row.entry_date.startsWith(period))period=row.entry_date.slice(0,7);
+ $("dialog").close();render();notify(linkedFromOverview?"Transaction saved. View it in Clients.":"Transaction saved")})}
 }
 async function busy(form,work){if(form.dataset.busy)return;form.dataset.busy="yes";const controls=[...form.querySelectorAll("button,input,select,textarea"),$("close")];controls.forEach(b=>b.disabled=true);formError("");try{await work()}catch(e){formError(e.message||"Could not complete this action.")}finally{controls.forEach(b=>b.disabled=false);delete form.dataset.busy}}
 function deleteForm(e){openDialog("Delete transaction?",'<div id="confirmbox" class="form"><p>Delete <strong>'+esc(e.purpose)+'</strong> for '+money(e.amount_paise)+' from '+e.member+'’s ledger?</p>'+errorbox()+'<div class="actions"><button class="normal" data-act="cancel">Cancel</button><button class="primary" id="confirmdelete">Delete transaction</button></div></div>');
@@ -414,7 +424,12 @@ document.addEventListener("click",async ev=>{const el=ev.target.closest("[data-a
  if(act.startsWith("receipt-")){const row=rows().find(r=>r.id===act.slice(8));if(row&&/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(row.receipt_image))openDialog("Transaction receipt",'<img class="receipt-preview" alt="Receipt for '+esc(row.purpose)+'" src="'+row.receipt_image+'">');return}
  if(act.startsWith("edit-")){const row=rows().find(r=>r.id===act.slice(5));if(row)entryForm(row);return}
  if(act.startsWith("category-")){go("Transactions");direction="expense";cat=act.slice(9);render();return}
- if(act==="all"||act.startsWith("all-")){const m=act.startsWith("all-")?act.slice(4):people.includes(page)?page:"";go("Transactions");memberFilter=m;render()}
+ if(act==="all"||act.startsWith("all-")){
+   const fromOverview=page==="Overview", m=act.startsWith("all-")?act.slice(4):people.includes(page)?page:"";
+   go("Transactions");memberFilter=m;
+   if(fromOverview)clientFilter=noClientFilter;
+   render()
+ }
  if(act==="export")exportData(filtered(scope().filter(inPeriod)));
  if(act==="more"){visibleCount+=40;drawTable()}
  if(act==="cancel")$("dialog").close();
