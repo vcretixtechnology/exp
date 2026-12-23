@@ -438,14 +438,15 @@ async function readReceipt(file){
  }
  return data;
 }
-function entryForm(existing,selectedClient=clientFilter===noClientFilter?"":clientFilter){
+function entryForm(existing,selectedClient=""){
  const linkedFields=mode!=="cloud"||clientsReady;
+ const showClientPicker=linkedFields&&(page==="Clients"||Boolean(existing));
  const e=existing||{kind:"expense",category:"Food",member:people.includes(page)?page:memberFilter||"Sai",entry_date:dateISO(new Date()),purpose:"",note:""};
  openDialog(existing?"Edit transaction":"Add transaction",'<form id="entryform" class="form">'+
  '<div class="formgrid"><label>Direction<select name="kind">'+options(["expense","income"],e.kind,x=>x==="expense"?"Outgoing":"Incoming")+'</select></label><label>Amount in ₹<input name="amount" type="number" inputmode="decimal" min=".01" max="999999999.99" step=".01" required placeholder="0.00" value="'+(existing?(e.amount_paise/100).toFixed(2):"")+'"></label></div>'+
  '<label>Purpose<input required name="purpose" maxlength="120" placeholder="What was it for?" value="'+esc(e.purpose)+'"></label>'+
  '<div class="formgrid"><label>Member<select name="member">'+options(people,e.member)+'</select></label><label>Date<input type="date" name="entry_date" required min="1000-01-01" max="9999-12-31" value="'+e.entry_date+'"></label></div>'+
- (linkedFields?'<label>Client and invoice (optional)<select name="client_id">'+clientOptions(existing?e.client_id||"":selectedClient,"No client")+'</select>'+(clientIndex.size?"":'<small>Add a client in Clients to link transactions.</small>')+'</label>':"")+
+ (showClientPicker?'<label>Client and invoice (optional)<select name="client_id">'+clientOptions(existing?e.client_id||"":selectedClient,"No client")+'</select>'+(clientIndex.size?"":'<small>Add a client in Clients to link transactions.</small>')+'</label>':"")+
  '<label>Category<select name="category" id="entryCategories" required></select></label>'+
  '<label id="customLabel" hidden>New category<input name="custom_category" maxlength="48" placeholder="Enter a category name"></label>'+
  '<label>Notes (optional)<textarea name="note" rows="2" maxlength="1000" placeholder="Receipt details or extra context">'+esc(e.note||"")+'</textarea></label>'+
@@ -496,8 +497,8 @@ function entryForm(existing,selectedClient=clientFilter===noClientFilter?"":clie
  if(fields.kind==="expense"&&label==="Income")return formError("Choose an expense category for an outgoing transaction.");
  const row={id:existing?.id||crypto.randomUUID(),member:fields.member,kind:fields.kind,category:preset,amount_paise,purpose:fields.purpose.trim(),note:fields.note.trim(),entry_date:fields.entry_date};
  if(linkedFields){
-   if(fields.client_id&&!clientIndex.has(fields.client_id))return formError("Select an available client or refresh the ledger.");
-   row.client_id=fields.client_id||null;
+   row.client_id=showClientPicker?(fields.client_id||null):null;
+   if(row.client_id&&!clientIndex.has(row.client_id))return formError("Select an available client or refresh the ledger.");
    row.custom_category=label===preset?null:label
  }
  await busy(f,async()=>{
@@ -510,7 +511,8 @@ function entryForm(existing,selectedClient=clientFilter===noClientFilter?"":clie
  else{await localChange(data=>{const latest=data.find(r=>r.id===row.id);if(existing&&JSON.stringify(latest)!==JSON.stringify(existing))throw Error("This transaction changed in another tab. Reopen it to edit the latest version.");return data.filter(r=>r.id!==row.id).concat({...row,created_at:existing?.created_at||new Date().toISOString()})});setLocal()}
  const linkedFromOverview=page==="Overview"&&!hasNoClient(row);
  if(!linkedFromOverview&&period!=="all"&&!row.entry_date.startsWith(period))period=row.entry_date.slice(0,7);
- $("dialog").close();render();notify(linkedFromOverview?"Transaction saved. View it in Clients.":"Transaction saved")})}
+ const outsideFilter=!existing&&!showClientPicker&&clientIndex.has(clientFilter);
+ $("dialog").close();render();notify(outsideFilter?"Saved without a client. Clear the client filter to see it.":linkedFromOverview?"Transaction saved. View it in Clients.":"Transaction saved")})}
 }
 async function busy(form,work){if(form.dataset.busy)return;form.dataset.busy="yes";const controls=[...form.querySelectorAll("button,input,select,textarea"),$("close")];controls.forEach(b=>b.disabled=true);formError("");try{await work()}catch(e){formError(e.message||"Could not complete this action.")}finally{controls.forEach(b=>b.disabled=false);delete form.dataset.busy}}
 function deleteForm(e){openDialog("Delete transaction?",'<div id="confirmbox" class="form"><p>Delete <strong>'+esc(e.purpose)+'</strong> for '+money(e.amount_paise)+' from '+e.member+'’s ledger?</p>'+errorbox()+'<div class="actions"><button class="normal" data-act="cancel">Cancel</button><button class="primary" id="confirmdelete">Delete transaction</button></div></div>');
