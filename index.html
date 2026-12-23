@@ -286,8 +286,10 @@ function memberSummary(person){
  return metrics(selected,true)+'<div class="panels">'+cashflow(records)+breakdown(selected)+'</div>'+ledger(selected,false,person)
 }
 function compact(p){const n=p/100;return n>=1e7?'₹'+Number((n/1e7).toFixed(1))+'Cr':n>=1e5?'₹'+Number((n/1e5).toFixed(1))+'L':n>=1000?'₹'+Number((n/1000).toFixed(1))+'k':money(p)}
+// Show any deficit as a separate shortfall without changing the ledger totals.
+function displayedBalance(net){return Math.max(0,net)}
 function metrics(list,showEmoji=false){const {income,expense}=tally(list),bal=income-expense;
- return '<section class="metrics" aria-label="Financial totals">'+[["income","Total incoming",income],["expense","Total outgoing",expense],["balance","Net balance",bal]].map(([type,title,value])=>{
+ return '<section class="metrics" aria-label="Financial totals">'+[["income","Total incoming",income],["expense","Total outgoing",expense],["balance","Net balance",displayedBalance(bal)]].map(([type,title,value])=>{
  const days=[...new Set(list.map(r=>r.entry_date))].sort(),values=[0];for(const d of days){const t=tally(list.filter(r=>r.entry_date===d));values.push(values.at(-1)+(type==="balance"?t.income-t.expense:t[type]))}
  const lo=Math.min(...values),hi=Math.max(...values),pts=values.map((n,i)=>((i/(values.length-1||1))*100).toFixed(1)+','+(35-30*(n-lo)/(hi-lo||1)).toFixed(1)).join(" ");
  const count=list.filter(r=>r.kind===type).length,sub=type==="balance"?(bal<0?"Shortfall of "+money(-bal):bal>0?"Positive balance":"Balanced"):(count+" "+(type==="income"?"income":"expense")+" "+(count===1?"entry":"entries"));
@@ -358,7 +360,7 @@ function clientDashboard({summary:s,counts}){
    ["invoiced","transactions","Total invoiced",s.invoiced,"Includes "+money(s.domain)+" in domain charges"],
    ["income","income","Incoming",s.income,countLabel(s.inCount,"payment")+" received"],
    ["expense","expense","Outgoing",s.expense,countLabel(s.outCount,"expense")],
-   ["balance"+(net<0?" negative":""),"balance","Net balance",net,net<0?"Shortfall of "+money(-net):"Incoming less outgoing"]
+   ["balance"+(net<0?" negative":""),"balance","Net balance",displayedBalance(net),net<0?"Shortfall of "+money(-net):"Incoming less outgoing"]
  ];
  const totals=tiles.map(([cl,ic,title,value,detail])=>
    '<article class="metric '+cl+'"><span class="cardlabel">'+icon(ic)+title+'</span><strong>'+money(value)+'</strong><small>'+detail+'</small></article>').join("");
@@ -391,7 +393,7 @@ function clientCards(matches){
      '<div class="payment"><div class="paymentline"><span>Total payment</span><strong>'+money(c.total_paise)+'</strong></div>'+
      '<progress aria-label="Invoice paid" value="'+progress+'" max="100"></progress><div class="paymentline"><span>Includes '+money(c.domain_paise)+' domain charge</span><b class="'+(due>0?"due-amount":"in")+'">'+status+'</b></div></div>'+
      '<dl class="clientstats"><div><dt>Incoming</dt><dd class="in">'+money(income)+'</dd></div><div><dt>Outgoing</dt><dd class="out">'+money(expense)+'</dd></div>'+
-     '<div><dt>Net balance</dt><dd class="'+(net<0?"out":"")+'">'+money(net)+'</dd></div><div><dt>'+(net<0?"Shortfall":"Transactions")+'</dt><dd class="'+(net<0?"out":"")+'">'+(net<0?money(-net):count)+'</dd></div></dl>'+
+     '<div><dt>Net balance</dt><dd class="'+(net<0?"out":"")+'">'+money(displayedBalance(net))+'</dd></div><div><dt>'+(net<0?"Shortfall":"Transactions")+'</dt><dd class="'+(net<0?"out":"")+'">'+(net<0?money(-net):count)+'</dd></div></dl>'+
      '<div class="clientfoot">'+button("View transactions","client-view-"+id,"","textbtn")+button("Add transaction","client-add-"+id,"plus")+'</div></article>'
  }).join("")
 }
